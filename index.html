@@ -22,11 +22,12 @@
         }
 
         #map {
-            height: 300px;
+            height: 350px; /* Altura más explícita */
             width: 100%;
             border-radius: 1.5rem;
             z-index: 10;
-            background: #e0f2fe;
+            background: #cbd5e1; /* Fondo gris para saber si el contenedor carga */
+            border: 2px solid white;
         }
 
         .data-card {
@@ -59,10 +60,10 @@
 </head>
 <body class="p-4 md:p-8 max-w-2xl mx-auto pb-20">
 
-    <!-- Cuadro de Mensajes (Reemplaza a los alerts) -->
+    <!-- Cuadro de Mensajes -->
     <div id="msg-box" class="bg-orange-500 text-white p-4 rounded-xl shadow-2xl flex items-center justify-between">
         <span id="msg-text">Mensaje de sistema</span>
-        <button onclick="document.getElementById('msg-box').style.display='none'" class="ml-2 font-bold underline text-sm">Cerrar</button>
+        <button onclick="document.getElementById('msg-box').style.display='none'" class="ml-2 font-bold underline text-sm">OK</button>
     </div>
 
     <!-- Header -->
@@ -105,9 +106,9 @@
 
     <!-- Map Container -->
     <div class="relative mb-8">
-        <div id="map" class="shadow-inner border-2 border-white"></div>
+        <div id="map" class="shadow-inner"></div>
         <div class="absolute bottom-4 right-4 z-[1000]">
-            <button id="recenter-btn" class="bg-white p-2 rounded-full shadow-lg text-sky-600 hover:text-sky-800">
+            <button id="recenter-btn" class="bg-white p-3 rounded-full shadow-lg text-sky-600 active:bg-sky-50">
                 <i data-lucide="crosshair"></i>
             </button>
         </div>
@@ -116,11 +117,11 @@
     <!-- Controls -->
     <div class="flex flex-col gap-4 mb-10">
         <div class="flex gap-4">
-            <button id="start-btn" class="flex-1 bg-sky-500 hover:bg-sky-600 text-white py-4 rounded-2xl font-bold text-xl shadow-lg active:scale-95 transition-all flex justify-center items-center gap-2">
+            <button id="start-btn" class="flex-1 bg-sky-500 text-white py-5 rounded-2xl font-bold text-xl shadow-lg active:bg-sky-600 flex justify-center items-center gap-2">
                 <i data-lucide="play-circle"></i> INICIAR
             </button>
             
-            <button id="stop-btn" class="hidden flex-1 bg-orange-500 hover:bg-orange-600 text-white py-4 rounded-2xl font-bold text-xl shadow-lg active:scale-95 transition-all flex justify-center items-center gap-2">
+            <button id="stop-btn" class="hidden flex-1 bg-orange-500 text-white py-5 rounded-2xl font-bold text-xl shadow-lg active:bg-orange-600 flex justify-center items-center gap-2">
                 <i data-lucide="pause-circle"></i> DETENER
             </button>
         </div>
@@ -144,22 +145,17 @@
             <i data-lucide="history" class="text-sky-500"></i> TU HISTORIAL
         </h2>
         <div id="history-container" class="history-list flex flex-col gap-3 max-h-[400px] overflow-y-auto pr-2">
-            <p id="no-history" class="text-slate-400 italic text-center py-8">Cargando historial...</p>
+            <p id="no-history" class="text-slate-400 italic text-center py-8">Historial no disponible</p>
         </div>
     </section>
 
-    <!-- Firebase -->
+    <!-- App Logic -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
         import { getAuth, onAuthStateChanged, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import { getFirestore, collection, addDoc, onSnapshot, query, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
-        const firebaseConfig = JSON.parse(__firebase_config);
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'bicitrack-default';
-
+        // Global State
         let map, userMarker, routeLine;
         let watchId = null;
         let startTime = null;
@@ -168,128 +164,103 @@
         let path = []; 
         let totalDistance = 0;
         let currentUser = null;
+        let db = null;
+        let auth = null;
+        let appId = 'bicitrack-app';
 
-        const showMsg = (text) => {
+        const showMsg = (text, persistent = false) => {
             const box = document.getElementById('msg-box');
             document.getElementById('msg-text').innerText = text;
             box.style.display = 'flex';
-            setTimeout(() => { box.style.display = 'none'; }, 6000);
+            if (!persistent) setTimeout(() => { box.style.display = 'none'; }, 6000);
         };
 
-        const initAuth = async () => {
+        // Firebase Initialization with fallbacks
+        const initFirebase = async () => {
             try {
+                if (typeof __firebase_config === 'undefined') {
+                    console.warn("Configuración de Firebase no presente. El historial en la nube no funcionará.");
+                    return;
+                }
+                const config = JSON.parse(__firebase_config);
+                const app = initializeApp(config);
+                auth = getAuth(app);
+                db = getFirestore(app);
+                appId = typeof __app_id !== 'undefined' ? __app_id : 'bicitrack-default';
+
                 if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
                     await signInWithCustomToken(auth, __initial_auth_token);
                 } else {
                     await signInAnonymously(auth);
                 }
+
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        currentUser = user;
+                        loadHistory();
+                    }
+                });
             } catch (error) {
-                console.error("Auth error:", error);
+                console.error("Firebase init failed:", error);
             }
         };
 
-        onAuthStateChanged(auth, (user) => {
-            if (user) {
-                currentUser = user;
-                loadHistory();
-            }
-        });
-
-        window.onload = () => {
-            if (typeof lucide !== 'undefined') lucide.createIcons();
-            
-            // Verificación de HTTPS
-            if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
-                showMsg("⚠️ Error: El GPS requiere una conexión segura (HTTPS). La app no funcionará en esta URL.");
-            }
-
-            initMap();
-            setupEventListeners();
-            initAuth();
-        };
-
-        function initMap() {
+        const initMap = () => {
             if (typeof L === 'undefined') {
-                setTimeout(initMap, 500);
+                setTimeout(initMap, 300);
                 return;
             }
 
             try {
-                map = L.map('map', { zoomControl: false, dragging: true, touchZoom: true }).setView([0, 0], 2);
-                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+                // Leaflet map initialization
+                map = L.map('map', { 
+                    zoomControl: false, 
+                    dragging: true, 
+                    touchZoom: true,
+                    zoomSnap: 1
+                }).setView([0, 0], 2);
+
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    maxZoom: 19
+                }).addTo(map);
+
                 routeLine = L.polyline([], { color: '#0ea5e9', weight: 6, opacity: 0.8 }).addTo(map);
+
+                // Forzar redibujado para móviles
+                setTimeout(() => map.invalidateSize(), 500);
 
                 if (navigator.geolocation) {
                     navigator.geolocation.getCurrentPosition(pos => {
                         const { latitude, longitude } = pos.coords;
                         map.setView([latitude, longitude], 16);
                         updateMarker(latitude, longitude);
-                    }, err => {
-                        console.warn("GPS inicial no disponible.");
-                    });
+                    }, () => {
+                        console.warn("GPS inicial no pudo centrar el mapa.");
+                    }, { timeout: 10000 });
                 }
             } catch (e) {
-                console.error("Error inicializando mapa:", e);
+                console.error("Leaflet Error:", e);
+                showMsg("Error cargando el mapa.");
             }
-        }
+        };
 
-        function updateMarker(lat, lng) {
+        const updateMarker = (lat, lng) => {
             if (!userMarker) {
                 userMarker = L.circleMarker([lat, lng], { radius: 8, fillColor: '#f97316', color: 'white', weight: 3, fillOpacity: 1 }).addTo(map);
             } else {
                 userMarker.setLatLng([lat, lng]);
             }
-        }
+        };
 
-        function startTracking() {
-            if (!navigator.geolocation) {
-                showMsg("❌ Tu dispositivo no soporta GPS.");
-                return;
-            }
-
-            // Forzar pedido de permiso
-            navigator.geolocation.getCurrentPosition(() => {
-                isTracking = true;
-                startTime = Date.now();
-                path = [];
-                totalDistance = 0;
-                
-                document.getElementById('start-btn').classList.add('hidden');
-                document.getElementById('stop-btn').classList.remove('hidden');
-                document.getElementById('finish-actions').classList.add('hidden');
-                document.getElementById('status-dot').classList.replace('bg-slate-300', 'bg-green-500');
-                
-                timerInterval = setInterval(updateTimer, 1000);
-                
-                watchId = navigator.geolocation.watchPosition(handlePositionUpdate, (err) => {
-                    let errorMsg = "Error de GPS.";
-                    if (err.code === 1) errorMsg = "❌ Permiso de ubicación denegado.";
-                    if (err.code === 2) errorMsg = "❌ No se puede obtener la ubicación.";
-                    showMsg(errorMsg);
-                    stopTracking();
-                }, { enableHighAccuracy: true, maximumAge: 0 });
-
-            }, (err) => {
-                showMsg("❌ Por favor, activa el GPS y otorga permisos.");
-            });
-        }
-
-        function stopTracking() {
-            isTracking = false;
-            if (watchId) navigator.geolocation.clearWatch(watchId);
-            if (timerInterval) clearInterval(timerInterval);
-            document.getElementById('stop-btn').classList.add('hidden');
-            document.getElementById('finish-actions').classList.remove('hidden');
-            document.getElementById('status-dot').classList.replace('bg-green-500', 'bg-orange-500');
-        }
-
-        function handlePositionUpdate(position) {
+        const handlePositionUpdate = (position) => {
             const { latitude, longitude, speed, altitude } = position.coords;
             const timestamp = new Date(position.timestamp).toISOString();
             
-            const speedKmH = speed && speed > 0.5 ? (speed * 3.6).toFixed(1) : "0.0";
+            // Speed logic
+            const speedKmH = (speed && speed > 0.5) ? (speed * 3.6).toFixed(1) : "0.0";
             document.getElementById('speed').innerText = speedKmH;
 
+            // Distance logic
             if (path.length > 0) {
                 const last = path[path.length - 1];
                 totalDistance += calculateDistance(last.lat, last.lon, latitude, longitude);
@@ -300,64 +271,51 @@
             updateMarker(latitude, longitude);
             routeLine.addLatLng([latitude, longitude]);
             map.panTo([latitude, longitude]);
-        }
+        };
 
-        async function saveToHistory() {
-            if (!currentUser || path.length === 0) return;
-            const saveBtn = document.getElementById('save-db-btn');
-            saveBtn.disabled = true;
-            saveBtn.innerText = "Guardando...";
-
-            try {
-                await addDoc(collection(db, 'artifacts', appId, 'users', currentUser.uid, 'rides'), {
-                    date: new Date().toLocaleDateString(),
-                    fullDate: new Date().toISOString(),
-                    distance: totalDistance.toFixed(2),
-                    duration: document.getElementById('timer').innerText,
-                    path: path,
-                    createdAt: serverTimestamp()
-                });
-                showMsg("✅ Guardado en el historial");
-                setTimeout(() => location.reload(), 1500);
-            } catch (error) {
-                showMsg("❌ Error al guardar.");
-                saveBtn.disabled = false;
-                saveBtn.innerText = "Guardar en Historial";
+        window.startTracking = () => {
+            if (!navigator.geolocation) {
+                showMsg("❌ Tu dispositivo no soporta GPS.");
+                return;
             }
-        }
 
-        function loadHistory() {
-            if (!currentUser) return;
-            const q = collection(db, 'artifacts', appId, 'users', currentUser.uid, 'rides');
-            onSnapshot(q, (snapshot) => {
-                const container = document.getElementById('history-container');
-                if (snapshot.empty) {
-                    container.innerHTML = `<p class="text-slate-400 italic text-center py-8">No hay recorridos.</p>`;
-                    return;
-                }
-                container.innerHTML = "";
-                const rides = [];
-                snapshot.forEach(doc => rides.push({ id: doc.id, ...doc.data() }));
-                rides.sort((a, b) => new Date(b.fullDate) - new Date(a.fullDate));
-                rides.forEach(ride => {
-                    const div = document.createElement('div');
-                    div.className = "data-card p-4 flex justify-between items-center border-l-4 border-sky-400 mb-2";
-                    div.innerHTML = `
-                        <div class="flex flex-col">
-                            <span class="text-xs font-bold text-slate-400 uppercase">${ride.date}</span>
-                            <div class="flex gap-3 items-baseline">
-                                <span class="text-xl font-black text-slate-700">${ride.distance} km</span>
-                                <span class="text-sm font-medium text-slate-400">${ride.duration}</span>
-                            </div>
-                        </div>
-                        <button class="p-2 bg-slate-100 rounded-lg text-sky-600"><i data-lucide="download" class="w-5 h-5"></i></button>
-                    `;
-                    container.appendChild(div);
-                    div.querySelector('button').onclick = () => generateAndDownloadGPX(ride.path, ride.date);
-                });
-                lucide.createIcons();
+            // El permiso se pide al llamar a watchPosition
+            showMsg("Obteniendo señal GPS...", false);
+            
+            isTracking = true;
+            startTime = Date.now();
+            path = [];
+            totalDistance = 0;
+            
+            document.getElementById('start-btn').classList.add('hidden');
+            document.getElementById('stop-btn').classList.remove('hidden');
+            document.getElementById('finish-actions').classList.add('hidden');
+            document.getElementById('status-dot').classList.replace('bg-slate-300', 'bg-green-500');
+            
+            timerInterval = setInterval(updateTimer, 1000);
+            
+            watchId = navigator.geolocation.watchPosition(handlePositionUpdate, (err) => {
+                let errorMsg = "Error de GPS.";
+                if (err.code === 1) errorMsg = "❌ Permiso de ubicación denegado. Actívalo en ajustes.";
+                if (err.code === 2) errorMsg = "❌ No se puede obtener la ubicación. Verifica tu GPS.";
+                if (err.code === 3) errorMsg = "❌ Tiempo de espera agotado buscando señal.";
+                showMsg(errorMsg, true);
+                stopTracking();
+            }, { 
+                enableHighAccuracy: true, 
+                timeout: 20000, 
+                maximumAge: 0 
             });
-        }
+        };
+
+        window.stopTracking = () => {
+            isTracking = false;
+            if (watchId) navigator.geolocation.clearWatch(watchId);
+            if (timerInterval) clearInterval(timerInterval);
+            document.getElementById('stop-btn').classList.add('hidden');
+            document.getElementById('finish-actions').classList.remove('hidden');
+            document.getElementById('status-dot').classList.replace('bg-green-500', 'bg-orange-500');
+        };
 
         function updateTimer() {
             const diff = Date.now() - startTime;
@@ -377,6 +335,39 @@
             return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
         }
 
+        function loadHistory() {
+            if (!db || !currentUser) return;
+            const q = collection(db, 'artifacts', appId, 'users', currentUser.uid, 'rides');
+            onSnapshot(q, (snapshot) => {
+                const container = document.getElementById('history-container');
+                if (snapshot.empty) {
+                    container.innerHTML = `<p class="text-slate-400 italic text-center py-8">Aún no hay rutas guardadas.</p>`;
+                    return;
+                }
+                container.innerHTML = "";
+                const rides = [];
+                snapshot.forEach(doc => rides.push({ id: doc.id, ...doc.data() }));
+                rides.sort((a, b) => new Date(b.fullDate) - new Date(a.fullDate));
+                rides.forEach(ride => {
+                    const div = document.createElement('div');
+                    div.className = "data-card p-4 flex justify-between items-center border-l-4 border-sky-400 mb-2";
+                    div.innerHTML = `
+                        <div class="flex flex-col">
+                            <span class="text-xs font-bold text-slate-400 uppercase">${ride.date}</span>
+                            <div class="flex gap-3 items-baseline">
+                                <span class="text-xl font-black text-slate-700">${ride.distance} km</span>
+                                <span class="text-sm font-medium text-slate-400">${ride.duration}</span>
+                            </div>
+                        </div>
+                        <button class="p-2 bg-slate-100 rounded-lg text-sky-600 active:bg-sky-100"><i data-lucide="download" class="w-5 h-5"></i></button>
+                    `;
+                    container.appendChild(div);
+                    div.querySelector('button').onclick = () => generateAndDownloadGPX(ride.path, ride.date);
+                });
+                lucide.createIcons();
+            });
+        }
+
         function generateAndDownloadGPX(points, dateLabel) {
             if (!points || points.length === 0) return;
             let gpx = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="BiciTrack"><trk><name>BiciTrack ${dateLabel}</name><trkseg>`;
@@ -388,16 +379,53 @@
             a.href = url; a.download = `bicitrack_${dateLabel.replace(/\//g, '-')}.gpx`; a.click();
         }
 
-        function setupEventListeners() {
-            document.getElementById('start-btn').addEventListener('click', startTracking);
-            document.getElementById('stop-btn').addEventListener('click', stopTracking);
-            document.getElementById('save-db-btn').addEventListener('click', saveToHistory);
-            document.getElementById('download-btn').addEventListener('click', () => generateAndDownloadGPX(path, new Date().toLocaleDateString()));
-            document.getElementById('reset-btn').addEventListener('click', () => confirm("¿Descartar ruta?") && location.reload());
+        // Setup Events
+        window.onload = () => {
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+            
+            if (location.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(location.hostname)) {
+                showMsg("⚠️ HTTPS Requerido: Android bloquea el GPS en conexiones no seguras.", true);
+            }
+
+            initMap();
+            initFirebase();
+
+            document.getElementById('start-btn').addEventListener('click', () => window.startTracking());
+            document.getElementById('stop-btn').addEventListener('click', () => window.stopTracking());
+            document.getElementById('reset-btn').addEventListener('click', () => confirm("¿Descartar ruta actual?") && location.reload());
             document.getElementById('recenter-btn').onclick = () => {
                 if (path.length > 0) map.setView([path[path.length-1].lat, path[path.length-1].lon], 16);
+                map.invalidateSize();
             };
-        }
+            
+            document.getElementById('save-db-btn').onclick = async () => {
+                if (!db || !currentUser) {
+                    showMsg("❌ El historial no está disponible fuera del servidor.");
+                    return;
+                }
+                const btn = document.getElementById('save-db-btn');
+                btn.disabled = true;
+                btn.innerText = "Guardando...";
+                try {
+                    await addDoc(collection(db, 'artifacts', appId, 'users', currentUser.uid, 'rides'), {
+                        date: new Date().toLocaleDateString(),
+                        fullDate: new Date().toISOString(),
+                        distance: totalDistance.toFixed(2),
+                        duration: document.getElementById('timer').innerText,
+                        path: path,
+                        createdAt: serverTimestamp()
+                    });
+                    showMsg("✅ Guardado correctamente.");
+                    setTimeout(() => location.reload(), 1500);
+                } catch (e) {
+                    showMsg("❌ Error al guardar.");
+                    btn.disabled = false;
+                    btn.innerText = "Guardar en Historial";
+                }
+            };
+
+            document.getElementById('download-btn').onclick = () => generateAndDownloadGPX(path, new Date().toLocaleDateString());
+        };
     </script>
 </body>
 </html>
