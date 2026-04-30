@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BiciTrack | App de Seguimiento</title>
+    <!-- Tailwind CSS para Estilos -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Leaflet CSS para el Mapa -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <!-- Leaflet JS (Añadido para corregir el error L is not defined) -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f9ff;
+        }
+
+        #map {
+            height: 350px;
+            width: 100%;
+            border-radius: 1.5rem;
+            z-index: 10;
+        }
+
+        .data-card {
+            background: white;
+            border-radius: 1.25rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+
+        .big-stat {
+            font-weight: 900;
+            line-height: 1;
+        }
+
+        .leaflet-control-attribution {
+            display: none;
+        }
+
+        /* Custom scrollbar for history */
+        .history-list::-webkit-scrollbar {
+            width: 4px;
+        }
+        .history-list::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 10px;
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8 max-w-2xl mx-auto pb-20">
+
+    <!-- Header -->
+    <header class="flex justify-between items-center mb-6">
+        <div>
+            <h1 class="text-sky-600 text-2xl font-bold flex items-center gap-2">
+                <i data-lucide="bike" class="text-orange-500"></i> BiciTrack
+            </h1>
+            <p class="text-slate-500 text-sm">Tu recorrido en tiempo real</p>
+        </div>
+        <div id="status-dot" class="w-3 h-3 bg-slate-300 rounded-full transition-colors duration-300"></div>
+    </header>
+
+    <!-- Main Stats Dashboard -->
+    <div class="grid grid-cols-2 gap-4 mb-6">
+        <div class="data-card p-6 col-span-2 border-b-4 border-sky-400">
+            <span class="text-slate-400 text-xs font-bold uppercase tracking-wider">Velocidad Actual</span>
+            <div class="flex items-baseline gap-2">
+                <span id="speed" class="big-stat text-6xl text-sky-600">0.0</span>
+                <span class="text-2xl font-bold text-slate-400">km/h</span>
+            </div>
+        </div>
+
+        <div class="data-card p-4 border-b-4 border-orange-400">
+            <span class="text-slate-400 text-xs font-bold uppercase tracking-wider text-center block">Distancia</span>
+            <div class="flex flex-col items-center">
+                <span id="distance" class="big-stat text-4xl text-slate-800">0.00</span>
+                <span class="text-sm font-bold text-slate-400">km</span>
+            </div>
+        </div>
+
+        <div class="data-card p-4 border-b-4 border-orange-400">
+            <span class="text-slate-400 text-xs font-bold uppercase tracking-wider text-center block">Tiempo</span>
+            <div class="flex flex-col items-center">
+                <span id="timer" class="big-stat text-4xl text-slate-800">00:00</span>
+                <span class="text-sm font-bold text-slate-400">hh:mm</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Map Container -->
+    <div class="relative mb-8">
+        <div id="map" class="shadow-inner border-2 border-white"></div>
+        <div class="absolute bottom-4 right-4 z-[1000]">
+            <button id="recenter-btn" class="bg-white p-2 rounded-full shadow-lg text-sky-600 hover:text-sky-800">
+                <i data-lucide="crosshair"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- Controls -->
+    <div class="flex flex-col gap-4 mb-10">
+        <div class="flex gap-4">
+            <button id="start-btn" class="flex-1 bg-sky-500 hover:bg-sky-600 text-white py-4 rounded-2xl font-bold text-xl shadow-lg transition-all flex justify-center items-center gap-2">
+                <i data-lucide="play-circle"></i> INICIAR
+            </button>
+            
+            <button id="stop-btn" class="hidden flex-1 bg-orange-500 hover:bg-orange-600 text-white py-4 rounded-2xl font-bold text-xl shadow-lg transition-all flex justify-center items-center gap-2">
+                <i data-lucide="pause-circle"></i> DETENER
+            </button>
+        </div>
+
+        <div id="finish-actions" class="hidden flex flex-col gap-3">
+            <button id="save-db-btn" class="w-full bg-sky-600 text-white py-3 rounded-xl font-bold flex justify-center items-center gap-2 shadow-md">
+                <i data-lucide="save"></i> Guardar en Historial
+            </button>
+            <button id="download-btn" class="w-full bg-slate-800 text-white py-3 rounded-xl font-bold flex justify-center items-center gap-2">
+                <i data-lucide="download"></i> Descargar GPX Directo
+            </button>
+            <button id="reset-btn" class="w-full text-slate-400 py-2 text-sm font-medium underline">
+                Descartar y reiniciar
+            </button>
+        </div>
+    </div>
+
+    <!-- History Section -->
+    <section class="mt-8">
+        <h2 class="text-slate-800 text-xl font-black mb-4 flex items-center gap-2">
+            <i data-lucide="history" class="text-sky-500"></i> TU HISTORIAL
+        </h2>
+        <div id="history-container" class="history-list flex flex-col gap-3 max-h-[400px] overflow-y-auto pr-2">
+            <!-- Los items del historial se cargarán aquí -->
+            <p id="no-history" class="text-slate-400 italic text-center py-8">No hay recorridos guardados aún.</p>
+        </div>
+    </section>
+
+    <!-- Firebase Scripts -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, onAuthStateChanged, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, query, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- Configuración Firebase ---
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'bicitrack-default';
+
+        // --- Variables de Estado ---
+        let map, userMarker, routeLine;
+        let watchId = null;
+        let startTime = null;
+        let timerInterval = null;
+        let isTracking = false;
+        let path = []; 
+        let totalDistance = 0;
+        let currentUser = null;
+
+        // --- Inicialización Auth ---
+        const initAuth = async () => {
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (error) {
+                console.error("Error de autenticación:", error);
+            }
+        };
+
+        onAuthStateChanged(auth, (user) => {
+            if (user) {
+                currentUser = user;
+                loadHistory();
+            }
+        });
+
+        // --- Inicialización General ---
+        window.onload = () => {
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+            initMap();
+            setupEventListeners();
+            initAuth();
+        };
+
+        function initMap() {
+            // Verificamos si Leaflet (L) está disponible
+            if (typeof L === 'undefined') {
+                console.error("Leaflet no está cargado. Reintentando...");
+                setTimeout(initMap, 500);
+                return;
+            }
+
+            map = L.map('map', { zoomControl: false }).setView([0, 0], 2);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+            routeLine = L.polyline([], { color: '#0ea5e9', weight: 6, opacity: 0.8, lineJoin: 'round' }).addTo(map);
+
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(pos => {
+                    const { latitude, longitude } = pos.coords;
+                    map.setView([latitude, longitude], 16);
+                    updateMarker(latitude, longitude);
+                }, err => {
+                    console.warn("Geolocalización denegada o no disponible.");
+                });
+            }
+        }
+
+        function updateMarker(lat, lng) {
+            if (!userMarker) {
+                userMarker = L.circleMarker([lat, lng], { radius: 8, fillColor: '#f97316', color: 'white', weight: 3, fillOpacity: 1 }).addTo(map);
+            } else {
+                userMarker.setLatLng([lat, lng]);
+            }
+        }
+
+        // --- Lógica de Tracking ---
+        function startTracking() {
+            if (!navigator.geolocation) return alert("GPS no disponible");
+            isTracking = true;
+            startTime = Date.now();
+            path = [];
+            totalDistance = 0;
+            document.getElementById('start-btn').classList.add('hidden');
+            document.getElementById('stop-btn').classList.remove('hidden');
+            document.getElementById('finish-actions').classList.add('hidden');
+            document.getElementById('status-dot').classList.replace('bg-slate-300', 'bg-green-500');
+            timerInterval = setInterval(updateTimer, 1000);
+            watchId = navigator.geolocation.watchPosition(handlePositionUpdate, err => console.error(err), { enableHighAccuracy: true });
+        }
+
+        function stopTracking() {
+            isTracking = false;
+            if (watchId) navigator.geolocation.clearWatch(watchId);
+            if (timerInterval) clearInterval(timerInterval);
+            document.getElementById('stop-btn').classList.add('hidden');
+            document.getElementById('finish-actions').classList.remove('hidden');
+            document.getElementById('status-dot').classList.replace('bg-green-500', 'bg-orange-500');
+        }
+
+        function handlePositionUpdate(position) {
+            const { latitude, longitude, speed, altitude } = position.coords;
+            const timestamp = new Date(position.timestamp).toISOString();
+            const speedKmH = speed ? (speed * 3.6).toFixed(1) : "0.0";
+            document.getElementById('speed').innerText = speedKmH;
+
+            if (path.length > 0) {
+                const last = path[path.length - 1];
+                totalDistance += calculateDistance(last.lat, last.lon, latitude, longitude);
+                document.getElementById('distance').innerText = totalDistance.toFixed(2);
+            }
+
+            path.push({ lat: latitude, lon: longitude, alt: altitude || 0, time: timestamp });
+            updateMarker(latitude, longitude);
+            routeLine.addLatLng([latitude, longitude]);
+            map.panTo([latitude, longitude]);
+        }
+
+        // --- Firebase: Historial ---
+        async function saveToHistory() {
+            if (!currentUser) {
+                alert("Usuario no autenticado.");
+                return;
+            }
+            if (path.length === 0) {
+                alert("No hay ruta que guardar.");
+                return;
+            }
+            
+            const saveBtn = document.getElementById('save-db-btn');
+            saveBtn.disabled = true;
+            saveBtn.innerText = "Guardando...";
+
+            try {
+                const rideData = {
+                    date: new Date().toLocaleDateString(),
+                    fullDate: new Date().toISOString(),
+                    distance: totalDistance.toFixed(2),
+                    duration: document.getElementById('timer').innerText,
+                    path: path,
+                    createdAt: serverTimestamp()
+                };
+
+                await addDoc(collection(db, 'artifacts', appId, 'users', currentUser.uid, 'rides'), rideData);
+                alert("¡Recorrido guardado exitosamente!");
+                location.reload();
+            } catch (error) {
+                console.error("Error al guardar:", error);
+                alert("Hubo un error al guardar en la nube.");
+                saveBtn.disabled = false;
+                saveBtn.innerText = "Guardar en Historial";
+            }
+        }
+
+        function loadHistory() {
+            if (!currentUser) return;
+
+            const q = collection(db, 'artifacts', appId, 'users', currentUser.uid, 'rides');
+            onSnapshot(q, (snapshot) => {
+                const container = document.getElementById('history-container');
+                const noHistory = document.getElementById('no-history');
+                
+                if (snapshot.empty) {
+                    noHistory.classList.remove('hidden');
+                    container.innerHTML = "";
+                    return;
+                }
+
+                noHistory.classList.add('hidden');
+                container.innerHTML = "";
+
+                const rides = [];
+                snapshot.forEach(doc => rides.push({ id: doc.id, ...doc.data() }));
+                rides.sort((a, b) => new Date(b.fullDate) - new Date(a.fullDate));
+
+                rides.forEach(ride => {
+                    const div = document.createElement('div');
+                    div.className = "data-card p-4 flex justify-between items-center border-l-4 border-sky-400";
+                    div.innerHTML = `
+                        <div class="flex flex-col">
+                            <span class="text-xs font-bold text-slate-400 uppercase">${ride.date}</span>
+                            <div class="flex gap-3 items-baseline">
+                                <span class="text-xl font-black text-slate-700">${ride.distance} km</span>
+                                <span class="text-sm font-medium text-slate-400">${ride.duration}</span>
+                            </div>
+                        </div>
+                        <button class="download-history-btn p-2 bg-slate-100 rounded-lg hover:bg-sky-100 text-sky-600 transition-colors">
+                            <i data-lucide="download" class="w-5 h-5"></i>
+                        </button>
+                    `;
+                    container.appendChild(div);
+                    
+                    div.querySelector('.download-history-btn').onclick = () => {
+                        generateAndDownloadGPX(ride.path, ride.date);
+                    };
+                });
+                if (typeof lucide !== 'undefined') lucide.createIcons();
+            }, (error) => console.error("Error loading history:", error));
+        }
+
+        // --- Utilidades ---
+        function updateTimer() {
+            const diff = Date.now() - startTime;
+            const h = Math.floor(diff / 3600000);
+            const m = Math.floor((diff % 3600000) / 60000);
+            const s = Math.floor((diff % 60000) / 1000);
+            document.getElementById('timer').innerText = h > 0 
+                ? `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+                : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        }
+
+        function calculateDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371;
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat/2) * Math.sin(dLat/2) + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon/2) * Math.sin(dLon/2);
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+        }
+
+        function generateAndDownloadGPX(points, dateLabel) {
+            if (!points || points.length === 0) return;
+            let gpx = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="BiciTrack"><trk><name>BiciTrack ${dateLabel}</name><trkseg>`;
+            points.forEach(p => {
+                gpx += `<trkpt lat="${p.lat}" lon="${p.lon}"><ele>${p.alt}</ele><time>${p.time}</time></trkpt>`;
+            });
+            gpx += `</trkseg></trk></gpx>`;
+            const blob = new Blob([gpx], { type: 'application/gpx+xml' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `bicitrack_${dateLabel.replace(/\//g, '-')}.gpx`;
+            a.click();
+        }
+
+        function setupEventListeners() {
+            document.getElementById('start-btn').onclick = startTracking;
+            document.getElementById('stop-btn').onclick = stopTracking;
+            document.getElementById('save-db-btn').onclick = saveToHistory;
+            document.getElementById('download-btn').onclick = () => generateAndDownloadGPX(path, new Date().toLocaleDateString());
+            document.getElementById('reset-btn').onclick = () => confirm("¿Descartar ruta?") && location.reload();
+            document.getElementById('recenter-btn').onclick = () => {
+                if (path.length > 0) map.setView([path[path.length-1].lat, path[path.length-1].lon], 16);
+            };
+        }
+    </script>
+</body>
+</html>
